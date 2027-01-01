@@ -1,0 +1,756 @@
+--[[
+    P GLASS UI v4
+    - Giu nguyen 100% chuc nang script goc (van tai main.lua tu GitHub)
+    - Menu kinh duc hon (chu/menu game phia sau khong lo ra nua)
+    - Logo chu P net hon + vien den-trang xoay quanh logo
+    - Vien den-trang xoay quanh menu
+    - Xoa Discord, an logo R noi (kem badge qua tang di kem)
+    - Doi chu "RealKid Hub" -> "P Hub Free Key"
+    - Khong con dong getgenv().Key
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TextService = game:GetService("TextService")
+
+local ORIGINAL_URL = "https://raw.githubusercontent.com/realkidhub/realkid/refs/heads/main/main.lua"
+
+local SKIN_ATTR = "PGlass_Skinned"
+local MAIN_ATTR = "PGlass_Main"
+local WATCH_ATTR = "PGlass_Watch"
+local DONE_ATTR = "PGlass_Done"
+local LIVE_ATTR = "PGlass_LiveIcon"
+
+local GLASS = Color3.fromRGB(16, 16, 22)
+local LIGHT_TEXT = Color3.fromRGB(240, 242, 248)
+
+local RENAME_FROM = { "realkid hub", "realkidhub", "real kid hub" }
+local RENAME_TO = "P Hub Free Key"
+
+-- Muc/tab muon an: khop theo ten hoac chu hien tren menu (khong phan biet hoa thuong)
+local HIDE_TEXT_PATTERNS = {
+    -- vd: "secret quest status", "current quest",
+}
+
+local function log(msg)
+    pcall(warn, "[PGlass] " .. tostring(msg))
+end
+
+local function toast(text, dur)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "P Glass UI",
+            Text = text,
+            Duration = dur or 3,
+        })
+    end)
+end
+
+local BLOCKED_GUIS = {
+    ["Chat"] = true,
+    ["PlayerList"] = true,
+    ["Backpack"] = true,
+    ["TouchGui"] = true,
+    ["RobloxGui"] = true,
+    ["ControlFrame"] = true,
+    ["Topbar"] = true,
+    ["Prompts"] = true,
+    ["ChatWindow"] = true,
+    ["CorePackages"] = true,
+    ["RespawnMenu"] = true,
+    ["InGameMenu"] = true,
+}
+
+local function hasAttr(inst, name)
+    local ok, v = pcall(function()
+        return inst:GetAttribute(name)
+    end)
+    return ok and v == true
+end
+
+local function setAttr(inst, name)
+    pcall(function()
+        inst:SetAttribute(name, true)
+    end)
+end
+
+local function lum(c)
+    return 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
+end
+
+local function viewport()
+    local vp = Vector2.new(1280, 720)
+    pcall(function()
+        local cam = workspace.CurrentCamera
+        if cam then
+            vp = cam.ViewportSize
+        end
+    end)
+    return vp
+end
+
+local function hasDiscordWord(s)
+    if type(s) ~= "string" then
+        return false
+    end
+    return string.find(string.lower(s), "discord", 1, true) ~= nil
+end
+
+local function isDiscordElement(inst)
+    local okText, txt = pcall(function()
+        return inst.Text
+    end)
+    if okText and hasDiscordWord(txt) then
+        return true
+    end
+    if hasDiscordWord(inst.Name) then
+        return true
+    end
+    return false
+end
+
+local function hideInstance(inst)
+    if not inst then
+        return
+    end
+    pcall(function()
+        inst.Visible = false
+    end)
+    pcall(function()
+        inst.Active = false
+    end)
+    pcall(function()
+        if inst:IsA("TextButton") or inst:IsA("ImageButton") then
+            inst.Interactable = false
+        end
+    end)
+    setAttr(inst, DONE_ATTR)
+end
+
+local function removeDiscordElement(d)
+    local isLeaf = pcall(function()
+        return #d:GetChildren() == 0
+    end)
+    if isLeaf then
+        pcall(function()
+            d:Destroy()
+        end)
+    else
+        hideInstance(d)
+    end
+end
+
+-- ===== DOI CHU "RealKid Hub" -> "P Hub Free Key" =====
+local function fixTitleText(inst)
+    local ok, txt = pcall(function()
+        return inst.Text
+    end)
+    if not ok or type(txt) ~= "string" or #txt == 0 then
+        return
+    end
+
+    local low = string.lower(txt)
+    local changed = false
+
+    for i = 1, #RENAME_FROM do
+        local pat = RENAME_FROM[i]
+        local s, e = string.find(low, pat, 1, true)
+        while s do
+            txt = string.sub(txt, 1, s - 1) .. RENAME_TO .. string.sub(txt, e + 1)
+            changed = true
+            low = string.lower(txt)
+            s, e = string.find(low, pat, s + #RENAME_TO, true)
+        end
+    end
+
+    if not changed then
+        return
+    end
+
+    -- chu dai hon -> thu nho font neu tran vien
+    pcall(function()
+        local scaled = inst.TextScaled
+        if scaled then
+            return
+        end
+        local ts = inst.TextSize
+        local abs = inst.AbsoluteSize
+        if type(ts) ~= "number" or not abs or abs.X <= 0 then
+            return
+        end
+        local bounds = TextService:GetTextSize(txt, ts, inst.Font, Vector2.new(100000, 100000))
+        if bounds and bounds.X > abs.X - 6 and ts > 8 then
+            inst.TextSize = math.max(8, math.floor(ts * ((abs.X - 8) / bounds.X)))
+        end
+    end)
+
+    pcall(function()
+        inst.Text = txt
+    end)
+end
+
+-- ===== AN LOGO R NOI (floating logo cua hub) =====
+local function isFloatingLogo(inst)
+    if not inst or not inst.Parent then
+        return false
+    end
+    if hasAttr(inst, DONE_ATTR) then
+        return false
+    end
+    local okImg, isImg = pcall(function()
+        return inst:IsA("ImageLabel") or inst:IsA("ImageButton")
+    end)
+    if not okImg or not isImg then
+        return false
+    end
+
+    local okSz, sz, ap = pcall(function()
+        return inst.AbsoluteSize, inst.AbsolutePosition
+    end)
+    if not okSz or not sz or not ap then
+        return false
+    end
+    if sz.X < 36 or sz.X > 130 then
+        return false
+    end
+    if math.abs(sz.X - sz.Y) > 28 then
+        return false
+    end
+
+    local vp = viewport()
+    if ap.X > vp.X * 0.22 then
+        return false
+    end
+    if ap.Y < vp.Y * 0.12 or ap.Y > vp.Y * 0.88 then
+        return false
+    end
+
+    -- nut chu cua game (vd "Muc Luc") thi bo qua
+    local hasText = false
+    pcall(function()
+        local t = inst.Text
+        if type(t) == "string" and #t > 0 then
+            hasText = true
+        end
+    end)
+    if hasText then
+        return false
+    end
+
+    local round = false
+    pcall(function()
+        local c = inst:FindFirstChildOfClass("UICorner")
+        if c then
+            local r = c.CornerRadius
+            if r.Scale >= 0.3 or (sz.X > 0 and r.Offset >= sz.X * 0.35) then
+                round = true
+            end
+        end
+    end)
+
+    local nm = string.lower(tostring(inst.Name))
+    local nameHint = string.find(nm, "hub", 1, true)
+        or string.find(nm, "logo", 1, true)
+        or string.find(nm, "toggle", 1, true)
+        or string.find(nm, "realkid", 1, true)
+
+    return round or nameHint ~= nil
+end
+
+-- ===== NUT NOI: doi thanh P, van bam duoc de mo menu =====
+local liveRoots = {}
+
+local function insideLive(inst)
+    local cur = inst
+    for _ = 1, 4 do
+        if not cur then
+            return false
+        end
+        if hasAttr(cur, LIVE_ATTR) then
+            return true
+        end
+        cur = cur.Parent
+    end
+    return false
+end
+
+local function wake(inst)
+    if not inst then
+        return
+    end
+    pcall(function()
+        inst.Visible = true
+    end)
+    pcall(function()
+        inst.Active = true
+    end)
+    pcall(function()
+        if inst:IsA("GuiButton") then
+            inst.Interactable = true
+        end
+    end)
+end
+
+local function buildLive(root)
+    wake(root)
+
+    -- bang lai may tang cha bi an tu ban truoc
+    pcall(function()
+        local cur = root.Parent
+        for _ = 1, 5 do
+            if not cur or cur:IsA("ScreenGui") then
+                break
+            end
+            if cur:IsA("GuiObject") then
+                wake(cur)
+            end
+            cur = cur.Parent
+        end
+    end)
+
+    -- an hinh R cu (moi thu ben trong nut), khong chay vao lop bam
+    pcall(function()
+        if root:IsA("ImageLabel") or root:IsA("ImageButton") then
+            root.ImageTransparency = 1
+        end
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+                d.ImageTransparency = 1
+            elseif d:IsA("TextLabel") or d:IsA("TextButton") then
+                d.TextTransparency = 1
+            elseif d:IsA("UIStroke") then
+                d.Transparency = 1
+            elseif d:IsA("GuiObject") then
+                d.BackgroundTransparency = 1
+            end
+        end
+    end)
+
+    pcall(function()
+        root.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        root.BackgroundTransparency = 0
+        root.BorderSizePixel = 0
+        root.Active = true
+        if root:IsA("GuiButton") then
+            root.Interactable = true
+        end
+    end)
+
+    pcall(function()
+        local c = root:FindFirstChildOfClass("UICorner")
+        if not c then
+            c = Instance.new("UICorner")
+            c.Parent = root
+        end
+        c.CornerRadius = UDim.new(1, 0)
+    end)
+
+    local grad = nil
+    pcall(function()
+        local st = root:FindFirstChild("PGlassLiveStroke")
+        if not st then
+            st = Instance.new("UIStroke")
+            st.Name = "PGlassLiveStroke"
+            st.Thickness = 3
+            st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            pcall(function()
+                st.LineJoinMode = Enum.LineJoinMode.Round
+            end)
+            st.Parent = root
+        end
+        st.Color = Color3.fromRGB(255, 255, 255)
+        st.Transparency = 0
+
+        grad = st:FindFirstChild("PGlassLiveGrad")
+        if not grad then
+            grad = Instance.new("UIGradient")
+            grad.Name = "PGlassLiveGrad"
+            grad.Parent = st
+        end
+        grad.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 0, 0)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255)),
+        })
+        grad.Transparency = NumberSequence.new(0)
+    end)
+
+    pcall(function()
+        if root:FindFirstChild("PLiveLetter") then
+            return
+        end
+        local letter = Instance.new("TextLabel")
+        letter.Name = "PLiveLetter"
+        letter.Size = UDim2.fromScale(1, 1)
+        letter.BackgroundTransparency = 1
+        letter.BorderSizePixel = 0
+        letter.Text = "P"
+        letter.Font = Enum.Font.GothamBlack
+        letter.TextScaled = true
+        letter.TextColor3 = Color3.fromRGB(8, 8, 12)
+        letter.TextXAlignment = Enum.TextXAlignment.Center
+        letter.TextYAlignment = Enum.TextYAlignment.Center
+        letter.Active = false
+        letter.ZIndex = (root.ZIndex or 1) + 1
+
+        local pad = Instance.new("UIPadding")
+        pad.PaddingTop = UDim.new(0, 5)
+        pad.PaddingBottom = UDim.new(0, 5)
+        pad.PaddingLeft = UDim.new(0, 4)
+        pad.PaddingRight = UDim.new(0, 4)
+        pad.Parent = letter
+
+        letter.Parent = root
+    end)
+
+    setAttr(root, LIVE_ATTR)
+
+    if grad then
+        task.spawn(function()
+            while root.Parent and grad.Parent do
+                pcall(function()
+                    grad.Rotation = (os.clock() * 240) % 360
+                end)
+                RunService.Heartbeat:Wait()
+            end
+        end)
+    end
+end
+
+local function skinFloatingLogo(inst)
+    local root = inst
+    pcall(function()
+        local cur = inst
+        for _ = 1, 4 do
+            local p = cur.Parent
+            if not p then
+                break
+            end
+            if p:IsA("GuiButton") then
+                root = p
+            end
+            cur = p
+        end
+    end)
+
+    buildLive(root)
+    liveRoots[root] = true
+    log("Doi nut noi thanh P: " .. tostring(inst.Name))
+end
+
+local function keepLive()
+    for root in pairs(liveRoots) do
+        if not root.Parent then
+            liveRoots[root] = nil
+        elseif not root:FindFirstChild("PLiveLetter") then
+            buildLive(root)
+        else
+            wake(root)
+        end
+    end
+end
+
+-- ===== AN MUC / TAB THEO TEXT =====
+local function matchesHidden(inst)
+    if #HIDE_TEXT_PATTERNS == 0 then
+        return false
+    end
+    local names = {}
+    pcall(function()
+        names[1] = inst.Name
+    end)
+    pcall(function()
+        names[2] = inst.Text
+    end)
+
+    for i = 1, #names do
+        local s = names[i]
+        if type(s) == "string" then
+            local low = string.lower(s)
+            for j = 1, #HIDE_TEXT_PATTERNS do
+                if string.find(low, HIDE_TEXT_PATTERNS[j], 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function hideRow(inst)
+    local cur = inst
+    for i = 1, 4 do
+        if cur and (cur:IsA("TextButton") or cur:IsA("ImageButton")) then
+            hideInstance(cur)
+            return
+        end
+        cur = cur.Parent
+    end
+    hideInstance(inst)
+    pcall(function()
+        local p = inst.Parent
+        if p and p:IsA("Frame") and p.AbsoluteSize.Y <= 220 then
+            hideInstance(p)
+        end
+    end)
+end
+
+local function styleText(inst)
+    pcall(function()
+        if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+            if lum(inst.TextColor3) < 0.45 then
+                inst.TextColor3 = LIGHT_TEXT
+            end
+        end
+    end)
+    pcall(function()
+        if inst:IsA("TextBox") and lum(inst.PlaceholderColor3) < 0.45 then
+            inst.PlaceholderColor3 = Color3.fromRGB(160, 166, 182)
+        end
+    end)
+end
+
+local function styleObject(inst, main)
+    if not inst or not inst.Parent then
+        return
+    end
+    if inst:IsA("ScreenGui") or inst:IsA("LayerCollector") then
+        return
+    end
+    if inst.Name == "PLogoBadge" or inst.Name == "PGlassOrigin" or inst.Name == "PLogoShadow" or inst.Name == "PLogoLetter" then
+        return
+    end
+    if hasAttr(inst, SKIN_ATTR) then
+        return
+    end
+    setAttr(inst, SKIN_ATTR)
+
+    local isBtn = inst:IsA("TextButton") or inst:IsA("ImageButton")
+    local isBox = inst:IsA("TextBox")
+    local isPanel = inst:IsA("Frame") or inst:IsA("ScrollingFrame") or inst:IsA("CanvasGroup") or inst:IsA("ImageLabel")
+
+    if not (isBtn or isBox or isPanel or inst:IsA("TextLabel")) then
+        return
+    end
+
+    styleText(inst)
+
+    if not (isBtn or isBox or isPanel) then
+        return
+    end
+
+    pcall(function()
+        local t = inst.BackgroundTransparency
+        if t < 0.95 then
+            inst.BackgroundColor3 = GLASS
+            if isBtn then
+                inst.BackgroundTransparency = math.clamp(t + 0.15, 0.10, 0.42)
+            else
+                inst.BackgroundTransparency = math.clamp(t + 0.04, 0.04, 0.20)
+            end
+        end
+    end)
+
+    pcall(function()
+        if not inst:FindFirstChildOfClass("UICorner") then
+            local c = Instance.new("UICorner")
+            c.CornerRadius = UDim.new(0, isBtn and 8 or 12)
+            c.Parent = inst
+        end
+    end)
+
+    pcall(function()
+        if inst:FindFirstChildOfClass("UIStroke") then
+            return
+        end
+        local p = inst.Parent
+        local topLevel = (main ~= nil and p == main) or (p ~= nil and p:IsA("ScreenGui"))
+        if isBtn or isBox or topLevel then
+            local s = Instance.new("UIStroke")
+            s.Thickness = 1
+            s.Color = Color3.fromRGB(255, 255, 255)
+            s.Transparency = isBtn and 0.6 or 0.72
+            s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            s.Parent = inst
+        end
+    end)
+end
+
+local function processNode(d, main)
+    if not d or not d.Parent then
+        return
+    end
+    if hasAttr(d, LIVE_ATTR) or insideLive(d) then
+        return
+    end
+    if hasAttr(d, DONE_ATTR) then
+        return
+    end
+
+    fixTitleText(d)
+
+    if isDiscordElement(d) then
+        removeDiscordElement(d)
+        return
+    end
+
+    if isFloatingLogo(d) then
+        skinFloatingLogo(d)
+        return
+    end
+
+    if matchesHidden(d) then
+        hideRow(d)
+        return
+    end
+
+    styleObject(d, main)
+end
+
+local function styleTree(root, main)
+    local ok, desc = pcall(function()
+        return root:GetDescendants()
+    end)
+    if not ok then
+        return
+    end
+
+    local snapshot = {}
+    for i = 1, #desc do
+        snapshot[i] = desc[i]
+    end
+
+    for i = 1, #snapshot do
+        local d = snapshot[i]
+        if d and d.Parent then
+            processNode(d, main)
+        end
+    end
+end
+
+local function findMain(gui)
+    local ok, desc = pcall(function()
+        return gui:GetDescendants()
+    end)
+    if not ok then
+        return nil
+    end
+
+    local vp = viewport()
+    local best = nil
+    local bestArea = 0
+
+    for i = 1, #desc do
+        local d = desc[i]
+        if d:IsA("Frame") or d:IsA("ImageLabel") or d:IsA("CanvasGroup") then
+            local ok2, vis, sz = pcall(function()
+                return d.Visible, d.AbsoluteSize
+            end)
+            if ok2 and vis and sz then
+                local area = sz.X * sz.Y
+                if area > bestArea
+                    and sz.X >= 120
+                    and sz.Y >= 80
+                    and sz.X <= vp.X * 0.92
+                    and sz.Y <= vp.Y * 0.92 then
+                    best = d
+                    bestArea = area
+                end
+            end
+        end
+    end
+
+    return best
+end
+
+local function visibleInTree(inst)
+    local cur = inst
+    while cur and cur ~= game do
+        local okGui, isGui = pcall(function()
+            return cur:IsA("GuiObject")
+        end)
+        if okGui and isGui then
+            local okV, v = pcall(function()
+                return cur.Visible
+            end)
+            if okV and not v then
+                return false
+            end
+        end
+        local okSg, isSg = pcall(function()
+            return cur:IsA("ScreenGui")
+        end)
+        if okSg and isSg then
+            local okE, e = pcall(function()
+                return cur.Enabled
+            end)
+            if okE and not e then
+                return false
+            end
+        end
+        cur = cur.Parent
+    end
+    return true
+end
+
+-- ===== LOGO P: chu net + vien den-trang xoay quanh =====
+local function makeBadge(gui)
+    local origin = gui:FindFirstChild("PGlassOrigin")
+    if not origin then
+        origin = Instance.new("Frame")
+        origin.Name = "PGlassOrigin"
+        origin.Size = UDim2.fromOffset(0, 0)
+        origin.Position = UDim2.fromOffset(0, 0)
+        origin.BackgroundTransparency = 1
+        origin.BorderSizePixel = 0
+        origin.Active = false
+        origin.ZIndex = 2000
+        origin.Parent = gui
+    end
+
+    local shadow = gui:FindFirstChild("PLogoShadow")
+    if not shadow then
+        shadow = Instance.new("Frame")
+        shadow.Name = "PLogoShadow"
+        shadow.Size = UDim2.fromOffset(46, 46)
+        shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+        shadow.BackgroundTransparency = 0.4
+        shadow.BorderSizePixel = 0
+        shadow.Active = false
+        shadow.ZIndex = 1000
+
+        local sc = Instance.new("UICorner")
+        sc.CornerRadius = UDim.new(1, 0)
+        sc.Parent = shadow
+
+        shadow.Parent = gui
+    end
+
+    local badge = gui:FindFirstChild("PLogoBadge")
+    if not badge then
+        badge = Instance.new("Frame")
+        badge.Name = "PLogoBadge"
+        badge.Size = UDim2.fromOffset(44, 44)
+        badge.AnchorPoint = Vector2.new(0, 0)
+        badge.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        badge.BackgroundTransparency = 0
+        badge.BorderSizePixel = 0
+        badge.ZIndex = 1002
+        badge.Active = false
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(1, 0)
+        corner.Parent = badge
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Name = "PLogoStroke"
+        stroke.Thickness = 3
+        stroke.Transparency = 0
+        stroke.Color = Color3.fromRGB(255, 255, 255)
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        pcall(function()
+            stroke.LineJoinMode = Enum.LineJoinMode.Round
+        end)
+        stroke.Parent = badge
+
+        local grad = Instance.new("U
